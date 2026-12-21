@@ -16,35 +16,52 @@ concurrency:
 
 jobs:
   build:
+    name: Build registry
     runs-on: depot-ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out plugin repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - name: Check out Arcane CLI and SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: getarcaneapp/arcane
-          ref: ${{ vars.ARCANE_REF || 'main' }}
+          # Switch the default back to main once the plugin CLI merges.
+          ref: ${{ vars.ARCANE_REF || 'feat/replace-buildables-with-plugins' }}
           path: .arcane
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .arcane/cli/go.mod
           cache: false
-      - name: Set up Vite+
+
+      - name: Set up Vite+ and install dependencies
         uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "26"
           cache: true
-      - run: vp install --frozen-lockfile
+          run-install: |
+            - args: ["--frozen-lockfile"]
+
       - name: Install Arcane CLI
         working-directory: .arcane/cli
         run: go build -o "$(go env GOPATH)/bin/arcane-cli" .
-      - run: vp run type-check
-      - run: vp run generate
-      - run: vp exec wrangler deploy --dry-run
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
+      - name: Type-check registry generator
+        run: vp run type-check
+
+      - name: Package plugins and generate registry index
+        run: vp run generate
+
+      - name: Validate Cloudflare deployment
+        run: vp exec wrangler deploy --dry-run
+
+      - name: Upload registry artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref == 'refs/heads/main'
         with:
           name: registry
@@ -53,6 +70,7 @@ jobs:
           retention-days: 1
 
   deploy:
+    name: Deploy registry
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: depot-ubuntu-latest
@@ -63,19 +81,25 @@ jobs:
       name: production
       url: https://plugins.getarcane.app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out plugin repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+
+      - name: Download registry artifact
+        uses: actions/download-artifact@v8
         with:
           name: registry
           path: build
-      - name: Set up Vite+
+
+      - name: Set up Vite+ and install dependencies
         uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "26"
           cache: true
-      - run: vp install --frozen-lockfile
+          run-install: |
+            - args: ["--frozen-lockfile"]
+
       - name: Deploy to Cloudflare Workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
