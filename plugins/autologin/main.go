@@ -9,11 +9,15 @@ import (
 
 func main() {
 	plugin.Register(plugin.Plugin{
-		ID:          "autologin",
-		Name:        "Auto-login",
-		Version:     "1.0.0",
-		Description: "Sign visitors into a shared demo account. Set ARCANE_PLUGIN_AUTOLOGIN_SECRET or ARCANE_PLUGIN_AUTOLOGIN_SECRET_FILE on the manager first. Only use in isolated test environments.",
-		Hooks:       plugin.Hooks{On: map[string]plugin.Handler{"auth.signIn": signIn}},
+		ID:      "autologin",
+		Name:    "Auto-login",
+		Version: "1.0.0",
+		Description: "Sign visitors into a shared demo account.\n\n" +
+			"**Manager setup**\n\nSet one of these before enabling sign-in.\n\n" +
+			"- `ARCANE_PLUGIN_AUTOLOGIN_SECRET` — the account password\n" +
+			"- `ARCANE_PLUGIN_AUTOLOGIN_SECRET_FILE` — the path to a password file\n\n" +
+			"**Use only in isolated test environments.**",
+		Hooks: plugin.Hooks{On: map[string]plugin.Handler{"auth.signIn": signIn}},
 	})
 }
 

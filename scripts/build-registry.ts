@@ -6,13 +6,7 @@ import { parse } from "yaml";
 
 function buildPlugin(id: string) {
   const zip = `build/${id}.zip`;
-  execFileSync(
-    "arcane-cli",
-    ["plugin", "build", `plugins/${id}`, "--target", "linux-amd64,linux-arm64", "-o", zip],
-    {
-      stdio: "inherit",
-    },
-  );
+  execFileSync("arcane-cli", ["plugin", "build", `plugins/${id}`, "-o", zip], { stdio: "inherit" });
 
   const archive = readFileSync(zip);
   const files = unzipSync(archive, { filter: (file) => file.name === "plugin.yaml" });
