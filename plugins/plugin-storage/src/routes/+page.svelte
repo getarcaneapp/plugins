@@ -12,9 +12,9 @@
 
   let compact = $state(true);
   const categories = [
-    { key: "native", name: "This platform", color: "var(--primary)" },
+    { key: "native", name: "Current platform", color: "var(--primary)" },
     { key: "other", name: "Other platforms", color: "var(--info)" },
-    { key: "assets", name: "Other files", color: "var(--success)" },
+    { key: "assets", name: "Assets & metadata", color: "var(--success)" },
   ] as const;
 
   let scan = $state<Scan>();
@@ -34,9 +34,13 @@
   }
 
   function format(bytes: number) {
-    if (bytes < 1024) return bytes + " B";
-    if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + " KiB";
-    return (bytes / 1024 ** 2).toFixed(1) + " MiB";
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let unit = 0;
+    while (bytes >= 1024 && unit < units.length - 1) {
+      bytes /= 1024;
+      unit++;
+    }
+    return bytes.toFixed(unit ? 1 : 0) + " " + units[unit];
   }
 
   async function refresh() {
@@ -60,15 +64,21 @@
 </script>
 
 <header>
-  <div aria-live="polite">
+  <div class="summary" aria-live="polite">
     {#if scan}
       <strong>{format(total)}</strong>
-      <p>{packages.length} {packages.length === 1 ? "plugin" : "plugins"} · {scan.target}</p>
+      <span>{packages.length} {packages.length === 1 ? "plugin" : "plugins"}</span>
+      <code>{scan.target}</code>
     {:else}
-      <strong>Plugin files</strong>
+      <span>{loading ? "Scanning plugin files…" : "Plugin files"}</span>
     {/if}
   </div>
-  <button onclick={refresh} disabled={loading}>{loading ? "Scanning…" : "Rescan"}</button>
+  <button onclick={refresh} disabled={loading}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 10a9 9 0 1 0-2.5 8.2M21 4v6h-6"/>
+    </svg>
+    {loading ? "Scanning…" : "Rescan"}
+  </button>
 </header>
 
 {#if error}
@@ -77,7 +87,9 @@
 {#if scan && packages.length}
   <div class="meter" aria-hidden="true">
     {#each breakdown as part (part.key)}
-      <span style:background={part.color} style:flex-grow={part.bytes}></span>
+      {#if part.bytes}
+        <span style:background={part.color} style:flex-grow={part.bytes}></span>
+      {/if}
     {/each}
   </div>
   <dl>
@@ -88,9 +100,13 @@
       </div>
     {/each}
   </dl>
+
   {#if !compact}
     <section>
-      <input type="search" aria-label="Filter plugins" placeholder="Filter plugins…" bind:value={filter} />
+      <div class="toolbar">
+        <h2>Installed plugins</h2>
+        <input type="search" aria-label="Filter plugins" placeholder="Filter plugins…" bind:value={filter} />
+      </div>
       <table>
         <thead>
           <tr><th>Plugin</th>{#each categories as part (part.key)}<th>{part.name}</th>{/each}<th>Total</th></tr>
@@ -114,20 +130,51 @@
 {/if}
 
 <style>
-  header, dl > div, dt { display: flex; align-items: center; gap: 0.5rem; }
-  header, dl > div { justify-content: space-between; }
-  strong { font-size: 1.75rem; line-height: 1.2; letter-spacing: -0.03em; }
-  p, dd { margin: 0; }
-  p[role="alert"] { color: var(--destructive); margin-top: 1rem; overflow-wrap: anywhere; }
-  .meter { display: flex; height: 0.75rem; margin: 1.125rem 0; overflow: hidden; border-radius: var(--radius); }
+  header, .summary, button, .toolbar, dt, dl > div {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  header, .toolbar, dl > div { justify-content: space-between; }
+  .summary, .toolbar { flex-wrap: wrap; gap: 0.375rem 0.75rem; }
+  .summary, dt, thead, td { color: var(--muted-foreground); }
+  strong, dd, td { font-variant-numeric: tabular-nums; }
+  strong { font-size: 1.5rem; line-height: 2rem; font-weight: 600; color: var(--card-foreground); }
+  code {
+    padding: 0.125rem 0.375rem;
+    border-radius: calc(var(--radius) - 6px);
+    background: var(--muted);
+    font-size: 0.75rem;
+  }
+  button {
+    padding: 0.375rem 0.625rem;
+    min-height: 2rem;
+    border-radius: calc(var(--radius) - 6px);
+    border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+  }
+  button:hover:enabled { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+  p[role="alert"] { color: var(--destructive); overflow-wrap: anywhere; }
+  .meter { display: flex; gap: 2px; height: 0.5rem; margin: 1rem 0; }
+  .meter span { min-width: 4px; border-radius: 1rem; }
   dl { display: grid; gap: 0.5rem; margin: 0; }
-  dt span { width: 0.625rem; height: 0.625rem; border-radius: 50%; }
-  dd, td { font-variant-numeric: tabular-nums; }
-  section { margin-top: 1.5rem; overflow-x: auto; }
-  input { width: min(100%, 18rem); }
+  dt span { width: 0.5rem; height: 0.5rem; border-radius: 50%; }
+  dd, th, td:last-child { font-weight: 500; margin: 0; }
+  td:last-child { color: var(--card-foreground); }
+  @media (min-width: 42rem) {
+    dl { grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+    dl > div { justify-content: start; flex-wrap: wrap; gap: 0.125rem 0.75rem; }
+  }
+  section { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 1.25rem; }
+  h2 { margin: 0; font-size: 1rem; }
+  input { width: min(100%, 16rem); }
   table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; }
-  td, th { padding: 0.625rem 0; text-align: right; border-bottom: 1px solid var(--border); font-weight: 500; }
+  td, th { padding: 0.75rem 0; text-align: right; }
+  thead tr, tbody tr:not(:last-child) { border-bottom: 1px solid var(--border); }
   td, th + th { padding-left: 1rem; white-space: nowrap; }
-  thead { color: var(--muted-foreground); font-size: 0.8rem; }
   th:first-child, [colspan] { text-align: left; overflow-wrap: anywhere; }
+  @media (max-width: 44rem) {
+    tr > :not(:first-child, :last-child) { display: none; }
+  }
 </style>

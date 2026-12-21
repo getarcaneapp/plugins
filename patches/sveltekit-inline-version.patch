@@ -1,0 +1,12 @@
+diff --git a/src/runtime/app/state/client.svelte.js b/src/runtime/app/state/client.svelte.js
+--- a/src/runtime/app/state/client.svelte.js
++++ b/src/runtime/app/state/client.svelte.js
+@@ -147,7 +147,7 @@ export const updated = {
+ 		return _updated;
+ 	},
+ 	async check() {
+-		if (DEV) return false;
++		if (DEV || !__SVELTEKIT_APP_VERSION_CHECKS_ENABLED__) return false;
+ 
+ 		window.clearTimeout(timeout);
+ 

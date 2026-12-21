@@ -5,3 +5,7 @@ allowBuilds:
   esbuild: true
   sharp: true
   workerd: true
+
+# Inline builds have no version endpoint on the host when the frame regains focus.
+patchedDependencies:
+  "@sveltejs/kit@3.5.3": patches/sveltekit-inline-version.patch

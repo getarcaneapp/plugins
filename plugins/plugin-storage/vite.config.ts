@@ -7,6 +7,7 @@ export default defineConfig({
     sveltekit({
       adapter: adapter({ pages: "dist" }),
       embedded: true,
+      version: { pollInterval: 0 },
       output: { bundleStrategy: "inline" },
       paths: { relative: false },
     }),
