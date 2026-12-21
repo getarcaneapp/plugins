@@ -1,0 +1,16 @@
+{
+  "name": "arcane-plugins",
+  "compatibility_date": "2025-06-05",
+  "assets": {
+    "directory": "./build",
+    "not_found_handling": "404-page"
+  },
+  "preview_urls": true,
+  "workers_dev": true,
+  "routes": [
+    { 
+      "pattern": "plugins.getarcane.app", 
+      "custom_domain": true 
+    }
+  ]
+}

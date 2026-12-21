@@ -1,0 +1,11 @@
+{
+  "include": ["scripts/**/*.ts"],
+  "compilerOptions": {
+    "target": "ES2025",
+    "module": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "types": ["node"]
+  }
+}

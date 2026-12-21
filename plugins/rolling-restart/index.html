@@ -1,0 +1,95 @@
+<style>
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.875rem 0;
+		border-top: 1px solid var(--border);
+	}
+	strong {
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+	span {
+		color: var(--muted-foreground);
+	}
+</style>
+<h1>Rolling restart</h1>
+<p>
+	Choose containers in this environment. Arcane waits for each restart request to finish before
+	starting the next one. It does not wait for a health check.
+</p>
+<main></main>
+<p role="status">Loading containers…</p>
+<button disabled>Review selection</button>
+<script>
+	const main = document.querySelector('main');
+	const message = document.querySelector('[role=status]');
+	const submit = document.querySelector('button');
+	let confirmed = false;
+	const selected = () => [...main.querySelectorAll('input:checked')];
+	function update() {
+		const count = selected().length;
+		confirmed = false;
+		submit.disabled = count === 0;
+		submit.textContent = 'Review selection';
+		message.textContent = count + ' selected';
+	}
+	async function load() {
+		const { data } = await arcane.api('list-containers', { query: { limit: '100', all: 'true' } });
+		for (const item of data.filter((row) => row.state === 'running')) {
+			const row = document.createElement('label');
+			const check = document.createElement('input');
+			check.type = 'checkbox';
+			check.value = item.id;
+			check.onchange = update;
+			const name = document.createElement('strong');
+			name.textContent = item.names[0] || item.id;
+			const status = document.createElement('span');
+			status.textContent = item.image;
+			row.append(check, name, status);
+			main.append(row);
+		}
+		message.textContent =
+			main.childElementCount + ' running in the first ' + data.length + ' containers';
+	}
+	submit.onclick = async () => {
+		const queue = selected();
+		if (!confirmed) {
+			confirmed = true;
+			submit.textContent = 'Confirm restart (' + queue.length + ')';
+			message.textContent =
+				'Restarting interrupts these containers. Keep this page open until the queue finishes.';
+			return;
+		}
+		submit.disabled = true;
+		const checks = main.querySelectorAll('input');
+		checks.forEach((node) => (node.disabled = true));
+		let result;
+		try {
+			for (const check of queue) {
+				const status = check.parentElement.lastChild;
+				status.textContent = 'Restarting…';
+				try {
+					await arcane.api('container-action', {
+						path: { containerId: check.value },
+						query: { action: 'restart' }
+					});
+				} catch (error) {
+					status.textContent = 'Failed';
+					throw error;
+				}
+				status.textContent = 'Restarted';
+				check.checked = false;
+			}
+			result = 'Restarted ' + queue.length + ' containers.';
+		} catch (error) {
+			result = 'Queue stopped. ' + error.message;
+		} finally {
+			checks.forEach((node) => (node.disabled = false));
+			update();
+			message.textContent = result;
+		}
+	};
+	load().catch((error) => (message.textContent = error.message));
+</script>
