@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "vpx scripts/build-registry.ts",
+    "generate": "vp run -r build && vpx scripts/build-registry.ts",
     "type-check": "tsrs --noEmit"
   },
   "devDependencies": {

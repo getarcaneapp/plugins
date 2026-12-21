@@ -1,0 +1,15 @@
+{
+  "name": "plugin-storage",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp build"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.62.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
+  }
+}

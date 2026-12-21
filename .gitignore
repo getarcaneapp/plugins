@@ -37,4 +37,6 @@ go.work.sum
 /build/
 /.wrangler/
 /.arcane/
-/node_modules/
+node_modules/
+/plugins/*/.svelte-kit/
+/plugins/*/dist/

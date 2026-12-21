@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     name: Build registry
+    outputs:
+      registry-id: ${{ steps.upload.outputs.artifact-id }}
     runs-on: depot-ubuntu-latest
     steps:
       - name: Check out plugin repository
@@ -61,6 +63,7 @@ jobs:
         run: vp exec wrangler deploy --dry-run
 
       - name: Upload registry artifact
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref == 'refs/heads/main'
         with:
@@ -89,7 +92,8 @@ jobs:
       - name: Download registry artifact
         uses: actions/download-artifact@v8
         with:
-          name: registry
+          artifact-ids: ${{ needs.build.outputs.registry-id }}
+          merge-multiple: true
           path: build
 
       - name: Set up Vite+ and install dependencies

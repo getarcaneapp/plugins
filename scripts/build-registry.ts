@@ -4,9 +4,21 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { strFromU8, unzipSync } from "fflate";
 import { parse } from "yaml";
 
+const targets = [
+  "darwin-amd64",
+  "darwin-arm64",
+  "linux-386",
+  "linux-amd64",
+  "linux-arm",
+  "linux-arm64",
+  "linux-riscv64",
+];
+
 function buildPlugin(id: string) {
+  const root = `plugins/${id}`;
   const zip = `build/${id}.zip`;
-  execFileSync("arcane-cli", ["plugin", "build", `plugins/${id}`, "-o", zip], { stdio: "inherit" });
+  const args = ["plugin", "build", root, "--target", targets.join(","), "-o", zip];
+  execFileSync("arcane-cli", args, { stdio: "inherit" });
 
   const archive = readFileSync(zip);
   const files = unzipSync(archive, { filter: (file) => file.name === "plugin.yaml" });
