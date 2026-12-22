@@ -30,8 +30,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: getarcaneapp/arcane
-          # Switch the default back to main once the plugin CLI merges.
-          ref: ${{ vars.ARCANE_REF || 'feat/replace-buildables-with-plugins' }}
+          ref: ${{ vars.ARCANE_REF || 'main' }}
           path: .arcane
           persist-credentials: false
 
