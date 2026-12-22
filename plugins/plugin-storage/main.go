@@ -21,7 +21,7 @@ func main() {
 	plugin.Register(plugin.Plugin{
 		ID:          "plugin-storage",
 		Name:        "Plugin storage",
-		Version:     "1.0.1",
+		Version:     "1.1.0",
 		Author:      "Arcane",
 		Description: "See how much disk space installed plugins use on each environment, broken down by platform.",
 		Frontend:    plugin.Frontend{Entry: "dist/index.html", Navigation: plugin.Navigation{Icon: "hard-drive"}},

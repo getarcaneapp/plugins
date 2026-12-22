@@ -1,9 +1,14 @@
 <script module lang="ts">
   type Usage = { id: string; native: number; other: number; assets: number };
   type Scan = { target: string; packages: Usage[] };
+  type Agent = { id: string; name: string };
+  type Scans = {
+    byEnvironment: { environment: Agent; data: Scan }[];
+    failedEnvironments: { environment: Agent; message: string }[];
+  };
   declare const arcane: {
     context: { target: string };
-    call(method: "scan"): Promise<Scan | { error: string }>;
+    call(method: "scan"): Promise<Scans>;
   };
 </script>
 
@@ -17,11 +22,27 @@
     { key: "assets", name: "Assets & metadata", color: "var(--success)" },
   ] as const;
 
-  let scan = $state<Scan>();
+  let scans = $state<Scans>();
   let loading = $state(false);
   let error = $state("");
   let filter = $state("");
-  const packages = $derived(scan?.packages ?? []);
+  const agents = $derived((scans?.byEnvironment ?? []).map(({ environment, data }) => ({
+    ...environment, target: data.target, count: data.packages.length,
+    bytes: data.packages.reduce((sum, item) => sum + size(item), 0),
+  })).sort((a, b) => b.bytes - a.bytes));
+  const packages = $derived.by(() => {
+    const totals = new Map<string, Usage>();
+    for (const item of (scans?.byEnvironment ?? []).flatMap(({ data }) => data.packages)) {
+      const prior = totals.get(item.id) ?? { id: item.id, native: 0, other: 0, assets: 0 };
+      totals.set(item.id, {
+        id: item.id,
+        native: prior.native + item.native,
+        other: prior.other + item.other,
+        assets: prior.assets + item.assets,
+      });
+    }
+    return [...totals.values()];
+  });
   const breakdown = $derived(categories.map((part) => ({
     ...part, bytes: packages.reduce((sum, item) => sum + item[part.key], 0),
   })));
@@ -47,9 +68,7 @@
     loading = true;
     error = "";
     try {
-      const result = await arcane.call("scan");
-      if ("error" in result) throw new Error(result.error);
-      scan = result;
+      scans = await arcane.call("scan");
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -65,10 +84,10 @@
 
 <header>
   <div class="summary" aria-live="polite">
-    {#if scan}
+    {#if scans}
       <strong>{format(total)}</strong>
       <span>{packages.length} {packages.length === 1 ? "plugin" : "plugins"}</span>
-      <code>{scan.target}</code>
+      <span>{agents.length} {agents.length === 1 ? "agent" : "agents"}</span>
     {:else}
       <span>{loading ? "Scanning plugin files…" : "Plugin files"}</span>
     {/if}
@@ -84,7 +103,10 @@
 {#if error}
   <p role="alert">Could not scan plugin files. {error}</p>
 {/if}
-{#if scan && packages.length}
+{#each scans?.failedEnvironments ?? [] as failure (failure.environment.id)}
+  <p role="alert">{failure.environment.name}: {failure.message}</p>
+{/each}
+{#if scans && packages.length}
   <div class="meter" aria-hidden="true">
     {#each breakdown as part (part.key)}
       {#if part.bytes}
@@ -100,6 +122,23 @@
       </div>
     {/each}
   </dl>
+
+  <section>
+    <h2>Agents</h2>
+    <table>
+      <thead><tr><th>Agent</th><th>Platform</th><th>Plugins</th><th>Total</th></tr></thead>
+      <tbody>
+        {#each agents as agent (agent.id)}
+          <tr>
+            <th scope="row">{agent.name}</th>
+            <td><code>{agent.target}</code></td>
+            <td>{agent.count}</td>
+            <td>{format(agent.bytes)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
 
   {#if !compact}
     <section>
@@ -125,7 +164,7 @@
       </table>
     </section>
   {/if}
-{:else if scan}
+{:else if scans}
   <p>No plugin files found.</p>
 {/if}
 
