@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,9 @@ const (
 	duplicate = "duplicate"
 	invalid   = "invalid"
 	noAddress = "no-ip"
+
+	otherMachine = "Published by another machine"
+	fullCheck    = 15 * time.Minute
 )
 
 type (
@@ -77,6 +81,8 @@ type (
 		Zone    string    `json:"zone"`
 		Problem string    `json:"problem"`
 		Records []record  `json:"records"`
+		cfg     settings
+		checked time.Time
 	}
 )
 
@@ -92,7 +98,7 @@ func main() {
 	plugin.Register(plugin.Plugin{
 		ID:      "dns-sync",
 		Name:    "DNS sync",
-		Version: "1.2.0",
+		Version: "1.2.1",
 		Author:  "Arcane",
 		Description: "Publish running containers in your DNS zone and remove them when they stop. " +
 			"Uses RFC 2136 updates with a TSIG key, and marks its records with DHCID (RFC 4701). Existing names are never changed.\n\n" +
@@ -121,7 +127,7 @@ func run(ctx plugin.Context) error {
 		case done = <-requests:
 		}
 		limited, cancel := context.WithTimeout(ctx, 50*time.Second)
-		sync(ctx.WithContext(limited))
+		sync(ctx.WithContext(limited), done != nil)
 		cancel()
 		if done != nil {
 			close(done)
@@ -232,7 +238,7 @@ func rawSettings(ctx plugin.Context) (map[string]any, error) {
 	return raw, nil
 }
 
-func sync(ctx plugin.Context) {
+func sync(ctx plugin.Context, full bool) {
 	raw, err := rawSettings(ctx)
 	if err == nil && len(raw) == 0 {
 		return
@@ -243,8 +249,13 @@ func sync(ctx plugin.Context) {
 	if err == nil {
 		cfg, err = parseSettings(raw)
 	}
+	checked := time.Now()
+	var settled map[string]record
+	if previous := last.Load(); !full && previous != nil && time.Since(previous.checked) < fullCheck && reflect.DeepEqual(previous.cfg, cfg) {
+		checked, settled = previous.checked, previous.settled()
+	}
 	if err == nil {
-		records, err = reconcile(ctx, cfg)
+		records, err = reconcile(ctx, cfg, settled)
 	}
 	if err != nil {
 		problem = err.Error()
@@ -255,6 +266,8 @@ func sync(ctx plugin.Context) {
 		Zone:    cfg.Zone,
 		Problem: problem,
 		Records: records,
+		cfg:     cfg,
+		checked: checked,
 	}
 	// Repeating the same problems every minute would flood the log.
 	if previous := last.Swap(current); current.issues() != "" && (previous == nil || previous.issues() != current.issues()) {
@@ -275,7 +288,17 @@ func (s *status) issues() string {
 	return strings.Join(issues, "; ")
 }
 
-func reconcile(ctx plugin.Context, cfg settings) ([]record, error) {
+func (s *status) settled() map[string]record {
+	records := make(map[string]record, len(s.Records))
+	for _, item := range s.Records {
+		if item.State == synced || (item.State == exists && item.Detail != otherMachine) {
+			records[item.Name] = item
+		}
+	}
+	return records
+}
+
+func reconcile(ctx plugin.Context, cfg settings, settled map[string]record) ([]record, error) {
 	var containers []container
 	var err error
 	if !cfg.Disabled {
@@ -285,6 +308,16 @@ func reconcile(ctx plugin.Context, cfg settings) ([]record, error) {
 		return nil, err
 	}
 	records, rejected := desired(cfg, containers)
+	for name, item := range records {
+		if old, ok := settled[name]; ok && slices.Equal(old.Addresses, item.Addresses) {
+			records[name] = record{
+				Name:      name,
+				Container: item.Container,
+				State:     old.State,
+				Addresses: item.Addresses,
+			}
+		}
+	}
 	err = update(ctx, cfg, records)
 	return slices.SortedFunc(slices.Values(slices.AppendSeq(rejected, maps.Values(records))), func(a, b record) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Container, b.Container))
@@ -306,7 +339,11 @@ func update(ctx plugin.Context, cfg settings, records map[string]record) error {
 	if saveErr := saveNames(ctx, saved, names); saveErr != nil {
 		return saveErr
 	}
-	if len(names) == 0 {
+	due := func(name string) bool {
+		item, want := records[name]
+		return !want || item.State == pending
+	}
+	if !slices.ContainsFunc(names, due) {
 		return nil
 	}
 	server, err := dial(ctx, cfg, id)
@@ -317,6 +354,10 @@ func update(ctx plugin.Context, cfg settings, records map[string]record) error {
 
 	kept := make([]string, 0, len(names))
 	for _, name := range names {
+		if !due(name) {
+			kept = append(kept, name)
+			continue
+		}
 		item, want := records[name]
 		if want {
 			err = server.publish(ctx, name, item.Addresses)

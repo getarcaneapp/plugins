@@ -86,7 +86,17 @@ func (s *server) publish(ctx context.Context, name string, addrs []netip.Addr) e
 	create.NameNotUsed(sets(name, dns.TypeANY))
 	create.Insert(append(addresses(name, addrs), s.dhcid(name)))
 	rcode, err = s.send(ctx, create)
-	if err == nil && rcode == dns.RcodeYXDomain {
+	if err != nil || rcode != dns.RcodeYXDomain {
+		return result(rcode, err)
+	}
+
+	marked := newUpdate(name)
+	marked.RRsetUsed(sets(name, dns.TypeDHCID))
+	rcode, err = s.send(ctx, marked)
+	if err == nil && rcode == dns.RcodeSuccess {
+		return rejection{State: exists, Detail: otherMachine}
+	}
+	if err == nil && rcode == dns.RcodeNXRrset {
 		return rejection{State: exists}
 	}
 	return result(rcode, err)
