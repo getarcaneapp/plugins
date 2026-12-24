@@ -207,6 +207,24 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  plugins/dns-sync:
+    devDependencies:
+      '@sveltejs/adapter-static':
+        specifier: 4.0.1
+        version: 4.0.1(@sveltejs/kit@3.5.3(patch_hash=681f4cd8f4a2a72c0205cf0b7309d7e41e2ea8015309a6695af089041124e31e)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(svelte@5.62.0))(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(svelte@5.62.0))
+      '@sveltejs/kit':
+        specifier: 3.5.3
+        version: 3.5.3(patch_hash=681f4cd8f4a2a72c0205cf0b7309d7e41e2ea8015309a6695af089041124e31e)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(svelte@5.62.0))(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(svelte@5.62.0)
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 7.3.3
+        version: 7.3.3(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(svelte@5.62.0)
+      svelte:
+        specifier: 5.62.0
+        version: 5.62.0
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.4.4001
+        version: '@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)'
+
   plugins/plugin-storage:
     devDependencies:
       '@sveltejs/adapter-static':
