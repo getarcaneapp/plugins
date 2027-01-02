@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
+	"path"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	mobyContainer "github.com/moby/moby/api/types/container"
 	mobyMount "github.com/moby/moby/api/types/mount"
@@ -92,10 +95,10 @@ func (u *Updater) ListStopped(ctx context.Context, exclude map[string]bool) ([]S
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
-	var out []StoppedContainer
+	out := make([]StoppedContainer, 0)
 	for _, c := range list.Items {
 		name := cleanName(c.Names)
-		if (c.State != mobyContainer.StateExited && c.State != mobyContainer.StateCreated) || strings.HasSuffix(name, backupSuffix) {
+		if name == "" || (c.State != mobyContainer.StateExited && c.State != mobyContainer.StateCreated) || strings.HasSuffix(name, backupSuffix) {
 			continue
 		}
 		imgRef := c.Image
@@ -121,22 +124,19 @@ func (u *Updater) ListStopped(ctx context.Context, exclude map[string]bool) ([]S
 	return out, nil
 }
 
-// UpdateStopped pulls newer images for stopped (created/exited) containers and recreates them without starting.
-func (u *Updater) UpdateStopped(ctx context.Context, opts Options) (Result, error) {
-	var res Result
-
+func (u *Updater) collectCandidates(ctx context.Context, exclude map[string]bool, res *Result) ([]candidate, error) {
 	list, err := u.cli.ContainerList(ctx, mobyClient.ContainerListOptions{All: true})
 	if err != nil {
-		return res, fmt.Errorf("list containers: %w", err)
+		return nil, fmt.Errorf("list containers: %w", err)
 	}
 
 	var items []candidate
 	for _, c := range list.Items {
 		name := cleanName(c.Names)
-		if c.State != mobyContainer.StateExited && c.State != mobyContainer.StateCreated {
+		if name == "" || strings.HasSuffix(name, backupSuffix) || (c.State != mobyContainer.StateExited && c.State != mobyContainer.StateCreated) {
 			continue
 		}
-		if shouldSkip(name, c.Labels, opts.Exclude) {
+		if shouldSkip(name, c.Labels, exclude) {
 			res.Skipped = append(res.Skipped, name)
 			continue
 		}
@@ -157,12 +157,54 @@ func (u *Updater) UpdateStopped(ctx context.Context, opts Options) (Result, erro
 			netDep:  networkParentID(info.HostConfig),
 		})
 	}
+	return items, nil
+}
+
+func recordReplaced(replaced map[string]string, item candidate, newID string) {
+	replaced[item.id] = newID
+	if sid := shortID(item.id); sid != "" && sid != item.id {
+		replaced[sid] = newID
+	}
+	replaced[item.name] = newID
+}
+
+// UpdateStopped pulls newer images for stopped (created/exited) containers and recreates them without starting.
+func (u *Updater) UpdateStopped(ctx context.Context, opts Options) (Result, error) {
+	res := Result{
+		Updated: []string{},
+		Skipped: []string{},
+		Errors:  []string{},
+	}
+
+	items, err := u.collectCandidates(ctx, opts.Exclude, &res)
+	if err != nil {
+		return res, err
+	}
 
 	ordered := orderByNetworkDep(items)
 	// Map old container ID/name -> new container ID so network_mode: container:<ref> children follow recreated parents.
 	replaced := make(map[string]string)
 
+	type pullCacheEntry struct {
+		err error
+		id  string
+	}
+	pullCache := make(map[string]pullCacheEntry)
+	pullCached := func(ref string) (string, error) {
+		if cached, ok := pullCache[ref]; ok {
+			return cached.id, cached.err
+		}
+		pulledID, pullErr := u.pullImage(ctx, ref)
+		if ctx.Err() == nil {
+			pullCache[ref] = pullCacheEntry{err: pullErr, id: pulledID}
+		}
+		return pulledID, pullErr
+	}
+
 	for i, item := range ordered {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return res, ctxErr
+		}
 		if opts.OnProgress != nil && len(ordered) > 0 {
 			pct := (i * 95) / len(ordered)
 			opts.OnProgress(pct, fmt.Sprintf("Checking %s (%d/%d)", item.name, i+1, len(ordered)))
@@ -170,10 +212,14 @@ func (u *Updater) UpdateStopped(ctx context.Context, opts Options) (Result, erro
 		newParentID, parentReplaced := replaced[item.netDep]
 		ref := item.inspect.Config.Image
 
-		pulledID, pullErr := u.pullImage(ctx, ref)
+		pulledID, pullErr := pullCached(ref)
 		if pullErr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: pull %s: %v", item.name, ref, pullErr))
-			continue
+			if !parentReplaced {
+				continue
+			}
+			// Parent was already recreated and removed; still rewire this child using its local image.
+			pulledID = ""
 		}
 
 		imageChanged := pulledID != "" && pulledID != item.inspect.Image
@@ -189,23 +235,29 @@ func (u *Updater) UpdateStopped(ctx context.Context, opts Options) (Result, erro
 			continue
 		}
 		fresh := freshRes.Container
-		if fresh.State != nil && fresh.State.Running {
+		if isContainerActive(fresh.State) {
 			res.Skipped = append(res.Skipped, item.name+" (woke during pull)")
+			continue
+		}
+		if fresh.Config == nil {
+			res.Errors = append(res.Errors, item.name+": re-inspect: missing container config")
 			continue
 		}
 
 		if opts.DryRun {
+			recordReplaced(replaced, item, item.id)
 			res.Updated = append(res.Updated, item.name+" (dry-run)")
 			continue
 		}
 
 		newID, recreateErr := u.recreateStopped(ctx, item.name, fresh, pulledID, newParentID)
+		if newID != "" {
+			recordReplaced(replaced, item, newID)
+		}
 		if recreateErr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", item.name, recreateErr))
 			continue
 		}
-		replaced[item.id] = newID
-		replaced[item.name] = newID
 		res.Updated = append(res.Updated, item.name)
 	}
 
@@ -237,13 +289,13 @@ func (u *Updater) pullImage(ctx context.Context, ref string) (string, error) {
 }
 
 func (u *Updater) recreateStopped(ctx context.Context, name string, old mobyContainer.InspectResponse, newImageID, newNetParentID string) (string, error) {
-	shortID := old.ID
-	if len(shortID) > 12 {
-		shortID = shortID[:12]
+	if old.Config == nil {
+		return "", errors.New("missing container config")
 	}
+	sid := shortID(old.ID)
 
 	cfg := *old.Config
-	if cfg.Hostname == shortID {
+	if cfg.Hostname == sid {
 		cfg.Hostname = ""
 	}
 	if old.Config.Labels != nil {
@@ -265,7 +317,7 @@ func (u *Updater) recreateStopped(ctx context.Context, name string, old mobyCont
 		hostCfg = &hc
 	}
 
-	endpoints := buildEndpointSettings(old.NetworkSettings, shortID)
+	endpoints := buildEndpointSettings(old.NetworkSettings, sid)
 	if hostCfg != nil {
 		if hostCfg.NetworkMode.IsContainer() || hostCfg.NetworkMode.IsHost() {
 			cfg.Hostname = ""
@@ -277,18 +329,32 @@ func (u *Updater) recreateStopped(ctx context.Context, name string, old mobyCont
 	}
 
 	// Pass at most one network to ContainerCreate (Docker API < 1.44 rejects >1),
-	// then connect any extra networks after creation.
+	// matching HostConfig.NetworkMode when possible, then connect any extra networks after creation.
 	var createNetCfg *mobyNetwork.NetworkingConfig
 	var extraNets []string
 	if len(endpoints) > 0 {
 		netNames := slices.Sorted(maps.Keys(endpoints))
 		primary := netNames[0]
+		if hostCfg != nil {
+			mode := string(hostCfg.NetworkMode)
+			if _, hasMode := endpoints[mode]; hasMode {
+				primary = mode
+			} else if mode == "default" {
+				if _, hasBridge := endpoints["bridge"]; hasBridge {
+					primary = "bridge"
+				}
+			}
+		}
 		createNetCfg = &mobyNetwork.NetworkingConfig{
 			EndpointsConfig: map[string]*mobyNetwork.EndpointSettings{
 				primary: endpoints[primary],
 			},
 		}
-		extraNets = netNames[1:]
+		for _, netName := range netNames {
+			if netName != primary {
+				extraNets = append(extraNets, netName)
+			}
+		}
 	}
 
 	backupName := name + backupSuffix
@@ -303,20 +369,26 @@ func (u *Updater) recreateStopped(ctx context.Context, name string, old mobyCont
 		Name:             name,
 	})
 	if err != nil {
-		// Roll back the rename so the original stopped container stays intact.
-		_, _ = u.cli.ContainerRename(ctx, old.ID, mobyClient.ContainerRenameOptions{NewName: name})
+		// Roll back the rename with a detached context so cancellation does not strand the backup.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		_, _ = u.cli.ContainerRename(rollbackCtx, old.ID, mobyClient.ContainerRenameOptions{NewName: name})
 		return "", fmt.Errorf("create container: %w", err)
 	}
 
 	for _, netName := range extraNets {
-		if _, connectErr := u.cli.NetworkConnect(ctx, netName, mobyClient.NetworkConnectOptions{
+		_, connectErr := u.cli.NetworkConnect(ctx, netName, mobyClient.NetworkConnectOptions{
 			Container:      created.ID,
 			EndpointConfig: endpoints[netName],
-		}); connectErr != nil {
-			_, _ = u.cli.ContainerRemove(ctx, created.ID, mobyClient.ContainerRemoveOptions{Force: true})
-			_, _ = u.cli.ContainerRename(ctx, old.ID, mobyClient.ContainerRenameOptions{NewName: name})
-			return "", fmt.Errorf("connect network %s: %w", netName, connectErr)
+		})
+		if connectErr == nil {
+			continue
 		}
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		_, _ = u.cli.ContainerRemove(rollbackCtx, created.ID, mobyClient.ContainerRemoveOptions{Force: true})
+		_, _ = u.cli.ContainerRename(rollbackCtx, old.ID, mobyClient.ContainerRenameOptions{NewName: name})
+		cancel()
+		return "", fmt.Errorf("connect network %s: %w", netName, connectErr)
 	}
 
 	if _, removeErr := u.cli.ContainerRemove(ctx, old.ID, mobyClient.ContainerRemoveOptions{}); removeErr != nil {
@@ -330,17 +402,18 @@ func preserveAnonymousVolumes(binds []string, hcMounts []mobyMount.Mount, active
 	seen := make(map[string]bool, len(out)+len(hcMounts))
 	for _, b := range out {
 		parts := strings.Split(b, ":")
-		if len(parts) >= 2 {
-			seen[parts[1]] = true
+		if len(parts) >= 2 && parts[1] != "" {
+			seen[path.Clean(parts[1])] = true
 		}
 	}
 	for _, m := range hcMounts {
 		if m.Target != "" {
-			seen[m.Target] = true
+			seen[path.Clean(m.Target)] = true
 		}
 	}
 	for _, m := range active {
-		if m.Type != mobyMount.TypeVolume || m.Name == "" || m.Destination == "" || seen[m.Destination] {
+		dest := path.Clean(m.Destination)
+		if m.Type != mobyMount.TypeVolume || m.Name == "" || m.Destination == "" || seen[dest] {
 			continue
 		}
 		spec := m.Name + ":" + m.Destination
@@ -348,7 +421,7 @@ func preserveAnonymousVolumes(binds []string, hcMounts []mobyMount.Mount, active
 			spec += ":ro"
 		}
 		out = append(out, spec)
-		seen[m.Destination] = true
+		seen[dest] = true
 	}
 	return out
 }
@@ -408,16 +481,36 @@ func networkParentID(hc *mobyContainer.HostConfig) string {
 	}
 	mode := string(hc.NetworkMode)
 	if id, ok := strings.CutPrefix(mode, "container:"); ok {
-		return id
+		return strings.TrimPrefix(id, "/")
 	}
 	return ""
 }
 
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func isContainerActive(st *mobyContainer.State) bool {
+	if st == nil {
+		return false
+	}
+	if st.Running || st.Restarting || st.Paused {
+		return true
+	}
+	return st.Status != "" && st.Status != mobyContainer.StateExited && st.Status != mobyContainer.StateCreated
+}
+
 // orderByNetworkDep puts network_mode parents before their children so children get the new parent ID.
 func orderByNetworkDep(items []candidate) []candidate {
-	byRef := make(map[string]candidate, len(items)*2)
+	byRef := make(map[string]candidate, len(items)*3)
 	for _, it := range items {
 		byRef[it.id] = it
+		if sid := shortID(it.id); sid != "" && sid != it.id {
+			byRef[sid] = it
+		}
 		if it.name != "" {
 			byRef[it.name] = it
 		}

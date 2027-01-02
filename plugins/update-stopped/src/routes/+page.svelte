@@ -49,11 +49,23 @@
   const message = $derived(notice || (lastRun ? `Last run (${new Date(lastRun.at).toLocaleTimeString()}): ${lastRun.summary}` : ""));
 
   function included({ name, project }: Container) {
-    return !excluded.includes(name) && !excluded.includes(project);
+    return !excluded.includes(name) && (!project || !excluded.includes(project));
   }
 
   function toggle({ name, project }: Container, on: boolean) {
-    excluded = on ? excluded.filter((item) => item !== name && item !== project) : [...excluded, name];
+    if (on) {
+      const next = excluded.filter((item) => item !== name && item !== project);
+      if (project && excluded.includes(project)) {
+        for (const other of containers) {
+          if (other.project === project && other.name !== name && !other.labelOptOut && !next.includes(other.name)) {
+            next.push(other.name);
+          }
+        }
+      }
+      excluded = next;
+    } else if (!excluded.includes(name)) {
+      excluded = [...excluded, name];
+    }
     notice = "Unsaved changes.";
   }
 
@@ -77,13 +89,24 @@
     }
   }
 
+  function assertCallOk(result: unknown) {
+    if (result && typeof result === "object" && "failedEnvironments" in result) {
+      const failed = (result as { failedEnvironments?: Reply["failedEnvironments"] }).failedEnvironments;
+      if (Array.isArray(failed) && failed.length > 0) {
+        throw new Error(failed.map(({ environment, message }) => `${environment.name}: ${message}`).join("; "));
+      }
+    }
+  }
+
   async function load() {
     reply = await arcane.call("status");
     select(active?.environment.id ?? "");
   }
 
   async function store() {
-    await arcane.call("save", { exclude: excluded.toSorted().join(","), dryRun }, { environments: [activeId] });
+    const envId = active?.environment.id;
+    if (!envId) return;
+    assertCallOk(await arcane.call("save", { exclude: excluded.toSorted().join(","), dryRun }, { environments: [envId] }));
   }
 
   async function save() {
@@ -93,9 +116,11 @@
   }
 
   async function run() {
+    const envId = active?.environment.id;
+    if (!envId) return;
     notice = "Starting update activity…";
     await store();
-    await arcane.call("run", {}, { environments: [activeId] });
+    assertCallOk(await arcane.call("run", {}, { environments: [envId] }));
     notice = "Update activity queued. Check Activities or select Refresh.";
   }
 
@@ -149,7 +174,7 @@
         {#each containers as container (container.name)}
           <Table.Row variant="static">
             <Table.Cell class="font-medium whitespace-normal wrap-anywhere">{container.name}</Table.Cell>
-            <Table.Cell class="text-muted-foreground max-md:hidden">{container.project || "—"}</Table.Cell>
+            <Table.Cell class="text-muted-foreground max-md:hidden">{container.project || "-"}</Table.Cell>
             <Table.Cell class="font-mono whitespace-normal wrap-anywhere text-muted-foreground max-md:hidden" title={container.imageId}>{container.image}</Table.Cell>
             <Table.Cell><Badge variant="gray" size="sm">{container.state}</Badge></Table.Cell>
             <Table.Cell class="text-right">
